@@ -128,12 +128,12 @@
     </div>
   </div>
 
-  <section class="legend" id="legend" aria-label="Map layers">
-    <div class="lg-head" id="lgHead" role="button" tabindex="0" aria-expanded="true">
+  <section class="legend collapsed" id="legend" aria-label="Map layers">
+    <div class="lg-head" id="lgHead" role="button" tabindex="0" aria-expanded="false" aria-controls="lgBody">
       <h2>Map layers</h2>
       <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
     </div>
-    <div class="lg-body" id="lgBody"></div>
+    <div class="lg-body" id="lgBody" inert></div>
   </section>
 
   <div class="wx-cap" id="wxCaption" hidden aria-hidden="true">
@@ -157,8 +157,14 @@
     <button class="fab rec go-only" id="recBtn" aria-label="Record a ride" title="Record ride"><span class="dot"></span></button>
   </div>
 
-  <div class="dock" id="dock">
-    <button class="dock-handle" id="dockHandle" aria-label="Expand or collapse panel" aria-expanded="true"><span class="grip"></span><span class="dock-peek" id="dockPeek"></span></button>
+  <div class="dock-slot"><div class="dock" id="dock">
+    <button class="dock-handle" id="dockHandle" type="button" aria-controls="dockBody" aria-expanded="true">
+      <span class="sr-only dock-mobile-label">Expand or collapse panel</span>
+      <span class="grip"></span><span class="dock-peek" id="dockPeek" aria-hidden="true"></span>
+      <span class="dock-desktop dock-summary"><span class="dock-summary-title" id="dockSummaryTitle">Ride planner</span><span id="dockSummaryDetail" class="dock-summary-detail" hidden></span></span>
+      <svg class="dock-desktop dock-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </button>
+    <div class="dock-content">
     <div class="dock-body" id="dockBody">
     <div id="viewNearest">
       <div class="wx-card wx-merged" id="wxRow" hidden data-sev="clear">
@@ -229,14 +235,16 @@
       <div id="rtResults" class="rt-results" hidden></div>
       <div id="rtHint" class="rt-hint" hidden>Search, tap the map, or pick a saved place to set your destination.</div>
       <div id="rtOptions" hidden></div>
-      <div id="rtActionBar" class="rt-actionbar" hidden>
-        <button class="btn primary rt-go" id="rtGoBtn">GO</button>
+      <div id="rtActionBar" class="rt-actionbar">
+        <button class="btn primary rt-go" id="rtGoBtn" type="button" disabled>GO</button>
         <button class="rt-more" id="rtMoreBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="More route actions"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+        <button class="rt-more rt-reset" id="rtResetBtn" type="button" aria-label="Reset ride plan" title="Reset ride plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 9 9 9.75 9.75 0 0 1-6.74-2.74L3 15m0 6v-6h6"/></svg></button>
       </div>
       <div id="rtMenu" class="rt-menu" role="menu" hidden>
         <button class="rt-menu-item" id="rtSaveBtn" role="menuitem" type="button">Save destination</button>
         <button class="rt-menu-item" id="rtGpxBtn" role="menuitem" type="button">Download GPX</button>
         <button class="rt-menu-item" id="rtImgBtn" role="menuitem" type="button">Share route image</button>
+        <button class="rt-menu-item rt-overview" id="rtOverviewBtn" role="menuitem" type="button">Exit route planning</button>
       </div>
       <div id="rtNotice" class="rt-notice" hidden>
         <svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
@@ -247,7 +255,8 @@
       <div id="rtDirs" class="rt-dirs" hidden></div>
     </div>
     </div>
-  </div>
+    </div>
+  </div></div>
 
   <div class="scrim" id="scrim" aria-hidden="true"></div>
   <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="About Cycling Buddy SG" aria-hidden="true" inert>

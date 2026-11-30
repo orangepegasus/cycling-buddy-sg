@@ -13,6 +13,16 @@ async function openFeedback(page) {
   return errors;
 }
 
+async function exitPlanner(page) {
+  const closeButton = page.getByRole('button', { name: 'Exit route planning' });
+  if (await closeButton.isVisible()) {
+    await closeButton.click();
+    return;
+  }
+  await page.getByRole('button', { name: 'More route actions' }).click();
+  await page.getByRole('menuitem', { name: 'Exit route planning' }).click();
+}
+
 test('loads all critical layers, supports visibility controls, and restores them after a theme change', async ({ page }) => {
   const errors = await openArtifact(page);
   const requiredLayers = [
@@ -185,11 +195,21 @@ test('plans a fixed route, exposes the road warning, and reports missing routing
 test('keeps a planned route through stray taps and drag-edits, clears on Clear and on exit', async ({ page }) => {
   const errors = await openArtifact(page);
   await page.getByRole('button', { name: 'Plan a ride' }).click();
+  const go = page.locator('#rtGoBtn');
+  const reset = page.getByRole('button', { name: 'Reset ride plan' });
+  const routeWeather = page.locator('#rtWx');
+  const desktop = await reset.isVisible();
+  await expect(go).toBeDisabled();
+  if (desktop) await expect(go).toBeVisible();
+  else await expect(go).toBeHidden();
+  await expect(routeWeather).toBeHidden();
   await page.evaluate(() => {
     handleRouteClick([103.7859, 1.4370]);
     handleRouteClick([103.9040, 1.4043]);
   });
   await expect(page.locator('#rtOptions')).toBeVisible();
+  await expect(go).toBeEnabled();
+  await expect(routeWeather).toBeVisible();
   const planned = await page.evaluate(() => routeResult && routeResult.meters);
   expect(planned).toBeGreaterThan(0);
 
@@ -204,26 +224,36 @@ test('keeps a planned route through stray taps and drag-edits, clears on Clear a
   await expect.poll(() => page.evaluate(() => Boolean(routeResult) && routeResult.meters > 0)).toBe(true);
   await expect(page.locator('#rtOptions')).toBeVisible();
 
-  // 3. Clear route resets the plan while the planner stays open.
-  await page.getByRole('button', { name: 'Clear route' }).click();
+  // 3. The reset control clears the plan while the planner stays open.
+  await (desktop ? reset : page.getByRole('button', { name: 'Clear route' })).click();
+  await expect(go).toBeDisabled();
+  if (desktop) await expect(go).toBeVisible();
+  else await expect(go).toBeHidden();
+  await expect(routeWeather).toBeHidden();
+  await page.evaluate(() => loadWeather(true));
+  await expect(routeWeather).toBeHidden();
   expect(await page.evaluate(() => routeResult)).toBeNull();
+  await expect(page.locator('#rtFromSearch')).toHaveValue('');
+  await expect(page.locator('#rtSearch')).toHaveValue('');
+  await expect(page.locator('#viewRoute')).toBeVisible();
   await expect.poll(() => page.evaluate(() => map.querySourceFeatures('route').length)).toBe(0);
 
   // 4. Toggling the planner off wipes the route and returns to the map (v26: "off" = clean map).
   await page.evaluate(() => { handleRouteClick([103.7859, 1.4370]); handleRouteClick([103.9040, 1.4043]); });
   await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
-  await page.getByRole('button', { name: 'Exit route planning' }).click();
+  await exitPlanner(page);
   expect(await page.evaluate(() => routeResult)).toBeNull();
   await expect.poll(() => page.evaluate(() => map.querySourceFeatures('route').length)).toBe(0);
   expect(errors).toEqual([]);
 });
 
-test('hides route controls until a route exists and reports no nearby path for far taps', async ({ page }) => {
+test('keeps route actions unavailable until a route exists and reports no nearby path for far taps', async ({ page }) => {
   const errors = await openArtifact(page);
   await page.getByRole('button', { name: 'Plan a ride' }).click();
-  // The action bar, Clear, GPX, the road notice and the route options must not leak before a route exists.
-  for (const id of ['#rtActionBar', '#rtClrBtn', '#rtGpxBtn', '#rtNotice', '#rtOptions'])
+  // Route-dependent controls must stay hidden until there is a route.
+  for (const id of ['#rtClrBtn', '#rtGpxBtn', '#rtNotice', '#rtOptions'])
     await expect(page.locator(id)).toBeHidden();
+  await expect(page.locator('#rtGoBtn')).toBeDisabled();
   // A tap far from any routable path reports no nearby path, not a misleading route.
   await page.evaluate(() => { handleRouteClick([103.8000, 1.3000]); handleRouteClick([104.6000, 1.2000]); });
   await expect(page.locator('#toast')).toContainText('No cycling path near there', { timeout: 40000 });
@@ -507,7 +537,7 @@ test('leaving the planner mid-ride warns instead of tearing navigation down', as
   await expect.poll(() => page.evaluate(() => navActive)).toBe(true);
   // exiting the planner (its X) during a ride must warn, not exit — GO mode, route-mode and the route stay
   await page.evaluate(() => setDock(false));   // GO folds the dock; open it to reach the planner's close
-  await page.getByRole('button', { name: 'Exit route planning' }).click();
+  await exitPlanner(page);
   await expect(page.locator('#toast')).toContainText('End your ride first');
   expect(await page.evaluate(() => navActive)).toBe(true);
   expect(await page.evaluate(() => routeMode)).toBe(true);
@@ -674,6 +704,89 @@ test('keeps the responsive shell inside the viewport and keyboard-closes modal c
   await page.keyboard.press('Escape');
   await expect(page.locator('#sheet')).not.toHaveClass(/open/);
   expect(errors).toEqual([]);
+});
+
+test('starts with layers collapsed and keeps the wide ride sheet clear of the map credits', async ({ page }) => {
+  await openArtifact(page);
+  const layers = page.getByRole('button', { name: 'Map layers' });
+  const cyclingToggle = page.getByRole('button', { name: 'Toggle Cycling paths' });
+  await expect(layers).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#lgBody')).toHaveJSProperty('inert', true);
+  await layers.press('Enter');
+  await expect(page.locator('#lgBody')).toHaveJSProperty('inert', false);
+  await expect(cyclingToggle).toBeVisible();
+  await page.getByRole('button', { name: 'Rain zones' }).click();
+  await expect(page.locator('#wxCaption')).toBeVisible();
+
+  const layout = () => page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return {
+      brand: box('.brand'), legend: box('#legend'), dock: box('#dock'),
+      scale: box('.maplibregl-ctrl-scale'), attribution: box('.maplibregl-ctrl-attrib'),
+      fabs: box('#fabStack'), caption: box('#wxCaption'), width: innerWidth, height: innerHeight
+    };
+  });
+  const handle = page.locator('#dockHandle');
+  const dockBody = page.locator('#dockBody');
+  if (page.viewportSize().width >= 960) {
+    await page.evaluate(() => {
+      map.addSource('test-attribution', {
+        type: 'geojson', data: { type: 'FeatureCollection', features: [] },
+        attribution: 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap'
+      });
+      map.addLayer({ id: 'test-attribution', type: 'line', source: 'test-attribution' });
+    });
+    const attribution = page.locator('#map .maplibregl-ctrl-attrib');
+    await expect(attribution).toHaveClass(/maplibregl-compact-show/);
+    await page.setViewportSize({ width: 960, height: 480 });
+    const checkDesktopSpacing = () => expect.poll(async () => {
+      const { brand, legend, dock, scale, attribution, fabs, caption, width, height } = await layout();
+      const creditGap = attribution.top - scale.bottom;
+      return brand.left === legend.left && legend.left === dock.left && dock.left === scale.left &&
+        legend.top > brand.bottom && legend.bottom < dock.top && creditGap > 0 &&
+        Math.abs(scale.top - dock.bottom - creditGap) < 1 &&
+        Math.abs((width - fabs.right) - (height - fabs.bottom)) < 1 &&
+        Math.abs(caption.bottom - fabs.bottom) < 1 && caption.left > attribution.right && caption.right < fabs.left;
+    }).toBe(true);
+    await checkDesktopSpacing();
+    await expect(handle).toHaveAccessibleName('Ride planner');
+    await page.getByRole('button', { name: 'Plan a ride' }).click();
+    await expect(handle).toHaveAccessibleName('Plan a ride');
+    await page.evaluate(() => { handleRouteClick([103.7859, 1.4370]); handleRouteClick([103.9040, 1.4043]); });
+    await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+    await page.locator('.dock-content').evaluate(element => {
+      element.addEventListener('transitionrun', event => {
+        if (event.propertyName === 'grid-template-rows') element.dataset.didAnimate = 'true';
+      });
+    });
+    await handle.press('Enter');
+    await expect(page.locator('#dock')).toHaveClass(/collapsed/);
+    await expect(handle).toHaveAccessibleName(/Plan a ride \d+\.\d km · \d+% cycling/);
+    await expect(page.locator('.dock-content')).toHaveAttribute('data-did-animate', 'true');
+    await expect(dockBody).toBeHidden();
+    await expect(page.locator('#dock')).toHaveCSS('transform', 'none');
+    await checkDesktopSpacing();
+    await attribution.locator('summary').click();
+    await expect(attribution).not.toHaveClass(/maplibregl-compact-show/);
+    await handle.press('Enter');
+    await expect(dockBody).toBeVisible();
+    await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+    await checkDesktopSpacing();
+    await page.setViewportSize({ width: 959, height: 480 });
+  } else {
+    // Touch input keeps the mobile sheet at widths that would qualify on a desktop.
+    await page.setViewportSize({ width: 1024, height: 768 });
+  }
+  await expect(handle).toHaveAccessibleName('Expand or collapse panel');
+  await expect(handle.locator('.grip')).toBeVisible();
+  await expect(page.locator('#dockSummaryTitle')).toBeHidden();
+  const { dock, width } = await layout();
+  expect(dock.left).toBe(0);
+  expect(dock.right).toBe(width);
+  await expect.poll(async () => {
+    const { dock, fabs, caption } = await layout();
+    return dock.top - Math.max(fabs.bottom, caption.bottom);
+  }).toBeGreaterThan(0);
 });
 
 test('feedback page draws a path and submits it live for review, showing a contribution card', async ({ page }) => {

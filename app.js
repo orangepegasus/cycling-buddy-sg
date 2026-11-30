@@ -60,6 +60,11 @@ const map = new maplibregl.Map({
 });
 map.addControl(new maplibregl.AttributionControl({compact:true}), 'bottom-left');
 map.addControl(new maplibregl.ScaleControl({maxWidth:92, unit:'metric'}), 'bottom-left');
+// Keep the desktop sheet and rain legend clear of the map credits as attribution changes.
+new ResizeObserver(([entry]) => {
+  $('app').style.setProperty('--map-credits-height', `${entry.contentRect.height}px`);
+  $('app').style.setProperty('--map-credits-width', `${entry.contentRect.width}px`);
+}).observe(document.querySelector('#map .maplibregl-ctrl-bottom-left'));
 map.touchZoomRotate.enableRotation();  // two-finger twist rotates the map
 
 const geo = new maplibregl.GeolocateControl({
@@ -1128,12 +1133,24 @@ function wxPeekIcon(){
   return ['storm','heavy','rain'].includes(i.sev) ? (i.emoji+' ') : '';
 }
 function updatePeek(){
-  let t='Nearby';
-  if(!views.viewNearest.hidden) t = wxPeekIcon() + (nearest ? ('Nearest connector · '+nearDistLabel()) : 'Locate to find your nearest connector');
-  else if(!views.viewRoute.hidden) t = routeResult ? ('Route · '+(routeResult.meters/1000).toFixed(1)+' km · '+Math.round(100*routeResult.cyclingPct)+'% cycling') : 'Plan a route';
-  else if(!views.viewRec.hidden) t = 'Recording · '+(recDist/1000).toFixed(2)+' km';
-  else if(!views.viewSum.hidden) t = 'Ride saved · '+$('sumDist').textContent+' km';
-  $('dockPeek').textContent=t;
+  let title='Ride planner', detail='', peek;
+  if(!views.viewNearest.hidden){
+    peek=wxPeekIcon() + (nearest ? ('Nearest connector · '+nearDistLabel()) : 'Locate to find your nearest connector');
+  }else if(!views.viewRoute.hidden){
+    title='Plan a ride';
+    if(routeResult){
+      detail=(routeResult.meters/1000).toFixed(1)+' km · '+Math.round(100*routeResult.cyclingPct)+'% cycling';
+    }
+    peek=detail ? 'Route · '+detail : 'Plan a route';
+  }else if(!views.viewRec.hidden){
+    title='Recording'; detail=(recDist/1000).toFixed(2)+' km';
+  }else if(!views.viewSum.hidden){
+    title='Ride saved'; detail=$('sumDist').textContent+' km';
+  }
+  $('dockPeek').textContent=peek ?? (detail ? title+' · '+detail : 'Nearby');
+  $('dockSummaryTitle').textContent=title;
+  $('dockSummaryDetail').textContent=detail;
+  $('dockSummaryDetail').hidden=!detail;
 }
 
 // ---------- theme toggle ----------
@@ -1345,7 +1362,7 @@ function updateMapHint(){
   // step guidance now lives in the glowing field + the #rtScope method line; keep this box out of the way
   const h=$('rtMapHint'); if(h) h.hidden=true;
 }
-function hideOptions(){ for(const id of ['rtOptions','rtDirs','rtNotice','rtWx','rtActionBar','rtMenu']){ const e=$(id); if(e)e.hidden=true; } clearCrossMarkers(); $('rtMoreBtn').setAttribute('aria-expanded','false'); setDockH(); }
+function hideOptions(){ for(const id of ['rtOptions','rtDirs','rtNotice','rtWx']) $(id).hidden=true; $('rtActionBar').classList.remove('has-route'); clearCrossMarkers(); closeMenu(); setDockH(); }
 function resetRoutePanel(){ hideOptions(); routeOptions=null; routeEndName=null; const ts=$('rtSearch'); if(ts) ts.value=''; if(!routeStart) setFromLabel(''); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); }
 function hideResults(id){ const b=$(id); if(b){ b.hidden=true; b.textContent=''; b._hits=null; } }
 function setPoint(which,ll){
@@ -1369,9 +1386,10 @@ function handleRouteClick(ll){   // map taps fill start first, then destination 
 }
 function computeRoute(){
   if(!routeStart||!routeEnd) return;
+  const start=routeStart, end=routeEnd;
   ensureGraph().then(ok=>{
-    if(!ok) return;
-    const list=Router.routeThree(routeStart,routeEnd);
+    if(!ok || routeStart!==start || routeEnd!==end) return;
+    const list=Router.routeThree(start,end);
     if(!list){
       routeOptions=null; routeResult=null;
       const sN=Router.nearestNode(routeStart), eN=Router.nearestNode(routeEnd);
@@ -1452,7 +1470,9 @@ function renderDirs(dirs){
   box.hidden=false;
 }
 function updateRtControls(){
-  $('rtActionBar').hidden = !routeResult;
+  const hasRoute=Boolean(routeResult);
+  $('rtActionBar').classList.toggle('has-route', hasRoute);
+  $('rtGoBtn').disabled=!hasRoute;
   $('rtClrBtn').hidden = !(routeStart||routeEnd);
   $('rtSwapBtn').hidden = !(routeStart&&routeEnd);
   if(!routeResult) closeMenu();
@@ -1546,9 +1566,10 @@ function liveGuidance(){
 }
 function navReroute(){
   if(!routeEnd || !user) return;
+  const end=routeEnd;
   toast('Off route — rerouting');
-  ensureGraph().then(ok=>{ if(!ok) return;
-    const list=Router.routeThree([user.lng,user.lat], routeEnd); if(!list) return;
+  ensureGraph().then(ok=>{ if(!ok || !navActive || routeEnd!==end || !user) return;
+    const list=Router.routeThree([user.lng,user.lat], end); if(!list) return;
     routeStart=[user.lng,user.lat]; routeOptions=list;
     const o=list.find(x=>x.key===routeSel)||list[0]; routeSel=o.key; routeResult=o.route;
     refreshRouteSource(); renderDirs(routeResult.directions); updateRtControls(); setNavArrows(navStage===2);
@@ -1616,6 +1637,7 @@ $('rtChips').addEventListener('click', e=>{
 $('planRideBtn').addEventListener('click', enterRoute);            // the route planner now opens from the dock CTA
 $('recLink').addEventListener('click', ()=>{ if(!recording) startRec(); });  // free-ride recording, without planning a route
 $('routeClose').addEventListener('click', exitRoute);
+$('rtOverviewBtn').addEventListener('click', exitRoute);
 function useCurrentAsStart(){
   if(!user) return;
   setPoint('start',[user.lng,user.lat]); setFromLabel('Current location'); hideResults('rtFromResults');
@@ -1641,7 +1663,13 @@ $('rtSaveBtn').addEventListener('click', ()=>{
   if(!routeEndRef){ toast('Search a place, MRT or postcode to save it'); return; }   // only named, re-resolvable places
   savePlace(routeEndRef); closeMenu(); toast('Destination saved'); renderChips();
 });
-$('rtClrBtn').addEventListener('click', ()=>{ stopNav(); clearRoutePoints(); setFromLabel(''); $('rtSearch').value=''; routeResult=null; routeOptions=null; routeEndName=null; routeEndRef=null; refreshRouteSource(); hideOptions(); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); });
+function clearRidePlan(){
+  stopNav(); pendingStartLoc=false; clearRoutePoints();
+  routeResult=null; routeEndRef=null; refreshRouteSource();
+  resetRoutePanel(); updatePeek();
+}
+$('rtClrBtn').addEventListener('click', clearRidePlan);
+$('rtResetBtn').addEventListener('click', ()=>{ clearRidePlan(); $('rtFromSearch').focus(); });
 $('rtGpxBtn').addEventListener('click', ()=>{
   if(!routeResult) return;
   try{
@@ -1656,7 +1684,11 @@ $('rtGpxBtn').addEventListener('click', ()=>{
 
 // ---------- legend collapse ----------
 const legend=$('legend'), lgHead=$('lgHead');
-function toggleLegend(){ const c=legend.classList.toggle('collapsed'); lgHead.setAttribute('aria-expanded', String(!c)); }
+function toggleLegend(){
+  const collapsed=legend.classList.toggle('collapsed');
+  lgHead.setAttribute('aria-expanded', String(!collapsed));
+  $('lgBody').inert=collapsed;
+}
 lgHead.addEventListener('click', toggleLegend);
 lgHead.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggleLegend(); } });
 
@@ -1808,13 +1840,16 @@ loadEnv();              // live air temp / UV / PM2.5 for the weather row
 // growing upward can't slide a button under the finger and steal a ghost-click. Drags rAF-coalesced.
 (function(){
   const dock=$('dock'), handle=$('dockHandle');
+  const grip=handle.querySelector('.grip');
   let startY=0, base=0, cdy=0, dy=0, dragging=false, moved=false, raf=0;
   // the drag lives entirely within [0 (expanded) … cdy (collapsed)]; clamping there keeps the sheet
   // welded to the bottom edge so no gap ever opens beneath it.
   function draw(){ raf=0; dock.style.transform='translateY('+Math.max(0,Math.min(cdy, base+dy))+'px)'; }
   handle.addEventListener('pointerdown', e=>{
     if(e.pointerType==='mouse' && e.button!==0) return;
-    dragging=true; moved=false; startY=e.clientY; dy=0;
+    moved=false;
+    if(getComputedStyle(grip).display==='none') return;
+    dragging=true; startY=e.clientY; dy=0;
     cdy=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cdy'))||dock.offsetHeight;
     base=dock.classList.contains('collapsed')?cdy:0;
   });
@@ -1836,9 +1871,8 @@ loadEnv();              // live air temp / UV / PM2.5 for the weather row
   }
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
-  handle.addEventListener('click', ()=>{ if(!moved) setDock(!dock.classList.contains('collapsed')); });
+  handle.addEventListener('click', e=>{ if(!moved || e.detail===0) setDock(!dock.classList.contains('collapsed')); });
 })();
-if(matchMedia('(max-width:560px)').matches){ legend.classList.add('collapsed'); lgHead.setAttribute('aria-expanded','false'); }
 updatePeek();
 setDockH();
-window.addEventListener('resize', setDockH);
+new ResizeObserver(setDockH).observe($('dock'));
